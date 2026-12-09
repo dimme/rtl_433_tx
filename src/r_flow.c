@@ -91,6 +91,7 @@ void reset_sdr_flow(r_cfg_t *cfg)
     demod->noise_level    = 0.0f;
 
     baseband_low_pass_filter_reset(&demod->lowpass_filter_state);
+    baseband_iq_lowpass_reset(&demod->chan_filter_state);
     baseband_demod_FM_reset(&demod->demod_FM_state);
 
     demod->lora_fm_history_count = 0;
@@ -417,19 +418,38 @@ int push_sdr_flow(r_cfg_t *cfg, unsigned char *iq_buf, uint32_t len)
         samp_grab_push(demod->samp_grab, iq_buf, len);
     }
 
+    // Optional IQ channel filter for narrowband signals, feeds only the AM and FM demodulators
+    unsigned char *demod_iq = iq_buf;
+    if (demod->chan_cutoff > 0.0f && iq_input) {
+        if (demod->chan_buf_size < len) {
+            uint8_t *buf = realloc(demod->chan_buf, len);
+            if (!buf) {
+                FATAL_REALLOC("push_sdr_flow()");
+            }
+            demod->chan_buf      = buf;
+            demod->chan_buf_size = len;
+        }
+        if (demod->sample_size == 2) { // CU8
+            baseband_iq_lowpass_cu8(&demod->chan_filter_state, iq_buf, demod->chan_buf, n_samples, demod->samp_rate, demod->chan_cutoff);
+        } else { // CS16
+            baseband_iq_lowpass_cs16(&demod->chan_filter_state, (int16_t *)iq_buf, (int16_t *)demod->chan_buf, n_samples, demod->samp_rate, demod->chan_cutoff);
+        }
+        demod_iq = demod->chan_buf;
+    }
+
     // AM demodulation
     float avg_db;
     if (demod->sample_size == 2) { // CU8
         if (demod->use_mag_est) {
-            //magnitude_true_cu8(iq_buf, demod->buf.temp, n_samples);
-            avg_db = magnitude_est_cu8(iq_buf, demod->buf.temp, n_samples);
+            //magnitude_true_cu8(demod_iq, demod->buf.temp, n_samples);
+            avg_db = magnitude_est_cu8(demod_iq, demod->buf.temp, n_samples);
         }
         else { // amp est
-            avg_db = envelope_detect_nolut(iq_buf, demod->buf.temp, n_samples);
+            avg_db = envelope_detect_nolut(demod_iq, demod->buf.temp, n_samples);
         }
     } else { // CS16
-        //magnitude_true_cs16((int16_t *)iq_buf, demod->buf.temp, n_samples);
-        avg_db = magnitude_est_cs16((int16_t *)iq_buf, demod->buf.temp, n_samples);
+        //magnitude_true_cs16((int16_t *)demod_iq, demod->buf.temp, n_samples);
+        avg_db = magnitude_est_cs16((int16_t *)demod_iq, demod->buf.temp, n_samples);
     }
 
     // Squelch silent frames
@@ -475,9 +495,9 @@ int push_sdr_flow(r_cfg_t *cfg, unsigned char *iq_buf, uint32_t len)
         float fm_low_pass = demod->fm_low_pass != 0.0f ? demod->fm_low_pass
                 : demod->fsk_pulse_detect_mode == FSK_PULSE_DETECT_OLD || demod->fsk_pulse_detect_mode == FSK_PULSE_DETECT_AUTO ? 0.1f : 0.2f;
         if (demod->sample_size == 2) { // CU8
-            baseband_demod_FM(&demod->demod_FM_state, iq_buf, demod->buf.fm, n_samples, demod->samp_rate, fm_low_pass);
+            baseband_demod_FM(&demod->demod_FM_state, demod_iq, demod->buf.fm, n_samples, demod->samp_rate, fm_low_pass);
         } else { // CS16
-            baseband_demod_FM_cs16(&demod->demod_FM_state, (int16_t *)iq_buf, demod->buf.fm, n_samples, demod->samp_rate, fm_low_pass);
+            baseband_demod_FM_cs16(&demod->demod_FM_state, (int16_t *)demod_iq, demod->buf.fm, n_samples, demod->samp_rate, fm_low_pass);
         }
     }
 

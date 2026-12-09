@@ -28,6 +28,7 @@ struct dm_state {
     float min_level;
     float min_snr;
     float fm_low_pass;
+    float chan_cutoff; ///< IQ channel filter cutoff in Hz, 0 to disable
     int use_mag_est;
     int detect_verbosity;
 
@@ -50,6 +51,9 @@ struct dm_state {
     unsigned lora_fm_tail; // discriminator samples still to pass after a segment
     unsigned lora_fm_segment; // 0: none, 1: started, no samples yet, 2: active
     filter_state_t lowpass_filter_state;
+    iq_lowpass_state_t chan_filter_state;
+    uint8_t *chan_buf; ///< IQ channel filter output, allocated on demand
+    size_t chan_buf_size;
     demodfm_state_t demod_FM_state;
     int enable_FM_demod;
     samp_grab_t *samp_grab;

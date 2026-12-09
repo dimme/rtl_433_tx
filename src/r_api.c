@@ -239,6 +239,7 @@ void r_free_cfg(r_cfg_t *cfg)
         cfg->capture_file = NULL;
     }
 
+    free(cfg->demod->chan_buf);
     free(cfg->demod);
     cfg->demod = NULL;
 

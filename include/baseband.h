@@ -137,6 +137,33 @@ void baseband_demod_FM(demodfm_state_t *state, uint8_t const *x_buf, int16_t *y_
 /// For evaluation.
 void baseband_demod_FM_cs16(demodfm_state_t *state, int16_t const *x_buf, int16_t *y_buf, uint32_t num_samples, uint32_t samp_rate, float low_pass);
 
+/// IQ channel filter state, a 4th order Butterworth low-pass on I and Q.
+typedef struct iq_lowpass_state {
+    uint32_t rate;      ///< Sample rate the coefficients are designed for
+    float cutoff;       ///< Cutoff frequency in Hz the coefficients are designed for
+    float coef[2][5];   ///< Biquad coefficients b0, b1, b2, a1, a2 per section
+    float z[2][2][2];   ///< Transposed direct form II state per section, I/Q, delay
+} iq_lowpass_state_t;
+
+/** Reset the IQ channel filter to an initial state. */
+void baseband_iq_lowpass_reset(iq_lowpass_state_t *state);
+
+/** IQ channel low-pass filter for narrowband signals.
+
+    Function is stateful. Removes noise outside of +-cutoff Hz around the
+    center frequency before AM and FM demodulation.
+    @param[in,out] state State to store between chunk processing
+    @param x_buf input samples (I/Q samples in interleaved uint8)
+    @param[out] y_buf output samples (I/Q samples in interleaved uint8)
+    @param num_samples number of samples to process
+    @param samp_rate sample rate of samples to process
+    @param cutoff cutoff frequency in Hz
+*/
+void baseband_iq_lowpass_cu8(iq_lowpass_state_t *state, uint8_t const *x_buf, uint8_t *y_buf, uint32_t num_samples, uint32_t samp_rate, float cutoff);
+
+/// IQ channel low-pass filter for interleaved int16 samples, see baseband_iq_lowpass_cu8().
+void baseband_iq_lowpass_cs16(iq_lowpass_state_t *state, int16_t const *x_buf, int16_t *y_buf, uint32_t num_samples, uint32_t samp_rate, float cutoff);
+
 /** Initialize tables and constants.
     Should be called once at startup.
 */

@@ -359,6 +359,66 @@ void baseband_demod_FM_cs16(demodfm_state_t *state, int16_t const *x_buf, int16_
     state->yf = y0f;
 }
 
+void baseband_iq_lowpass_reset(iq_lowpass_state_t *state)
+{
+    *state = (iq_lowpass_state_t){0};
+}
+
+static void iq_lowpass_design(iq_lowpass_state_t *state, uint32_t samp_rate, float cutoff)
+{
+    if (state->rate == samp_rate && state->cutoff == cutoff) {
+        return;
+    }
+    baseband_iq_lowpass_reset(state);
+    state->rate   = samp_rate;
+    state->cutoff = cutoff;
+
+    // 4th order Butterworth as two biquads, bilinear transform
+    double const q[2] = {0.54119610, 1.30656296};
+    double k          = tan(M_PI * cutoff / samp_rate);
+    for (int s = 0; s < 2; ++s) {
+        double norm      = 1.0 / (1.0 + k / q[s] + k * k);
+        double b0        = k * k * norm;
+        state->coef[s][0] = (float)b0;
+        state->coef[s][1] = (float)(2.0 * b0);
+        state->coef[s][2] = (float)b0;
+        state->coef[s][3] = (float)(2.0 * (k * k - 1.0) * norm);
+        state->coef[s][4] = (float)((1.0 - k / q[s] + k * k) * norm);
+    }
+    print_logf(LOG_INFO, "Baseband", "IQ channel filter: %.0f Hz cutoff at %u Hz sample rate", cutoff, samp_rate);
+}
+
+static inline float iq_lowpass_step(iq_lowpass_state_t *state, int ch, float x)
+{
+    for (int s = 0; s < 2; ++s) {
+        float const *c = state->coef[s];
+        float *z       = state->z[s][ch];
+        float y        = c[0] * x + z[0];
+        z[0]           = c[1] * x - c[3] * y + z[1];
+        z[1]           = c[2] * x - c[4] * y;
+        x              = y;
+    }
+    return x;
+}
+
+void baseband_iq_lowpass_cu8(iq_lowpass_state_t *state, uint8_t const *x_buf, uint8_t *y_buf, uint32_t num_samples, uint32_t samp_rate, float cutoff)
+{
+    iq_lowpass_design(state, samp_rate, cutoff);
+    for (uint32_t n = 0; n < num_samples * 2; ++n) {
+        float y = iq_lowpass_step(state, n & 1, x_buf[n] - 128.0f) + 128.5f;
+        y_buf[n] = y < 0.0f ? 0 : y > 255.0f ? 255 : (uint8_t)y;
+    }
+}
+
+void baseband_iq_lowpass_cs16(iq_lowpass_state_t *state, int16_t const *x_buf, int16_t *y_buf, uint32_t num_samples, uint32_t samp_rate, float cutoff)
+{
+    iq_lowpass_design(state, samp_rate, cutoff);
+    for (uint32_t n = 0; n < num_samples * 2; ++n) {
+        float y  = lrintf(iq_lowpass_step(state, n & 1, x_buf[n]));
+        y_buf[n] = y < -32768.0f ? -32768 : y > 32767.0f ? 32767 : (int16_t)y;
+    }
+}
+
 void baseband_init(void)
 {
     calc_squares();
