@@ -11,6 +11,8 @@
 
 #include "decoder.h"
 
+#include <stdlib.h>
+
 /**
 POCSAG pager protocol (512, 1200 and 2400 baud).
 
@@ -50,8 +52,16 @@ The decoder corrects up to 2 bit errors per codeword. The message type is
 taken from the function code: 0 is numeric, anything else alphanumeric.
 A message with only an address is reported as tone-only.
 
-Note that national variants of 7 bit ASCII (ISO 646) are common,
-e.g. Swedish networks send "}" for "a with ring" and "{" for "a with diaeresis".
+National variants of 7 bit ASCII (ISO 646) are common, e.g. Swedish
+networks send "|" for "o with diaeresis". Select the character set with
+a decoder argument, the text is output as UTF-8:
+
+- charset=ascii: plain ASCII (default)
+- charset=se: Swedish / Finnish, [\]{|} are ÄÖÅäöå
+- charset=dk: Danish / Norwegian, [\]{|} are ÆØÅæøå
+- charset=de: German, @[\]{|}~ are §ÄÖÜäöüß
+
+e.g. `-R 401:charset=se`.
 */
 
 #define POCSAG_SYNC        0x7cd215d8
@@ -227,8 +237,23 @@ static void pocsag_msg_add(pocsag_msg_t *msg, uint32_t cw)
     }
 }
 
-/// Copy alphanumeric text, dropping trailing padding and escaping control characters.
-static void pocsag_format_alpha(char *out, size_t out_size, char const *in, unsigned len)
+/// National ISO 646 replacements (UTF-8) for the ASCII codes @ [ \ ] { | } ~, NULL keeps ASCII.
+typedef struct {
+    char const *name;
+    char const *map[8];
+} pocsag_charset_t;
+
+static char const pocsag_charset_chars[] = "@[\\]{|}~";
+
+static pocsag_charset_t const pocsag_charsets[] = {
+        {"ascii", {NULL}},
+        {"se", {NULL, "\xc3\x84", "\xc3\x96", "\xc3\x85", "\xc3\xa4", "\xc3\xb6", "\xc3\xa5", NULL}},
+        {"dk", {NULL, "\xc3\x86", "\xc3\x98", "\xc3\x85", "\xc3\xa6", "\xc3\xb8", "\xc3\xa5", NULL}},
+        {"de", {"\xc2\xa7", "\xc3\x84", "\xc3\x96", "\xc3\x9c", "\xc3\xa4", "\xc3\xb6", "\xc3\xbc", "\xc3\x9f"}},
+};
+
+/// Copy alphanumeric text as UTF-8, dropping trailing padding and escaping control characters.
+static void pocsag_format_alpha(char *out, size_t out_size, char const *in, unsigned len, pocsag_charset_t const *charset)
 {
     // trailing NUL, ETX and EOT are padding / terminators
     while (len > 0 && (in[len - 1] == 0x00 || in[len - 1] == 0x03 || in[len - 1] == 0x04)) {
@@ -236,8 +261,15 @@ static void pocsag_format_alpha(char *out, size_t out_size, char const *in, unsi
     }
     size_t o = 0;
     for (unsigned i = 0; i < len && o + 6 < out_size; ++i) {
-        unsigned char c = (unsigned char)in[i];
-        if (c >= 0x20 && c < 0x7f) {
+        unsigned char c   = (unsigned char)in[i];
+        char const *nat   = c ? strchr(pocsag_charset_chars, c) : NULL;
+        char const *subst = nat ? charset->map[nat - pocsag_charset_chars] : NULL;
+        if (subst) {
+            size_t n = strlen(subst);
+            memcpy(&out[o], subst, n);
+            o += n;
+        }
+        else if (c >= 0x20 && c < 0x7f) {
             out[o++] = (char)c;
         }
         else if (c == '\n' || c == '\r') {
@@ -282,7 +314,8 @@ static int pocsag_msg_end(r_device *decoder, pocsag_msg_t *msg, int baud)
     }
     else {
         type = "alpha";
-        pocsag_format_alpha(text, sizeof(text), msg->alpha, msg->alpha_len);
+        pocsag_charset_t const *charset = decoder_user_data(decoder);
+        pocsag_format_alpha(text, sizeof(text), msg->alpha, msg->alpha_len, charset ? charset : &pocsag_charsets[0]);
     }
 
     /* clang-format off */
@@ -404,6 +437,51 @@ static int pocsag2400_decode(r_device *decoder, bitbuffer_t *bitbuffer)
     return pocsag_decode(decoder, bitbuffer, 2400);
 }
 
+static r_device *pocsag_create(r_device const *dev_template, char const *args)
+{
+    pocsag_charset_t const *charset = &pocsag_charsets[0];
+    if (args && *args) {
+        char const *val = args;
+        if (!strncmp(val, "charset=", 8)) {
+            val += 8;
+        }
+        charset = NULL;
+        for (size_t i = 0; i < sizeof(pocsag_charsets) / sizeof(*pocsag_charsets); ++i) {
+            if (!strcmp(val, pocsag_charsets[i].name)) {
+                charset = &pocsag_charsets[i];
+            }
+        }
+        if (!charset) {
+            fprintf(stderr, "%s: unknown argument \"%s\", use charset=ascii|se|dk|de\n", dev_template->name, args);
+            exit(1);
+        }
+    }
+    r_device *dev = decoder_create(dev_template, sizeof(pocsag_charset_t));
+    if (dev) {
+        *(pocsag_charset_t *)decoder_user_data(dev) = *charset;
+    }
+    return dev;
+}
+
+extern r_device const pocsag512;
+extern r_device const pocsag1200;
+extern r_device const pocsag2400;
+
+static r_device *pocsag512_create(char const *args)
+{
+    return pocsag_create(&pocsag512, args);
+}
+
+static r_device *pocsag1200_create(char const *args)
+{
+    return pocsag_create(&pocsag1200, args);
+}
+
+static r_device *pocsag2400_create(char const *args)
+{
+    return pocsag_create(&pocsag2400, args);
+}
+
 static char const *const output_fields[] = {
         "model",
         "id",
@@ -425,6 +503,7 @@ r_device const pocsag512 = {
         .long_width  = 1e6f / 512,
         .reset_limit = 64 * 1e6f / 512,
         .decode_fn   = &pocsag512_decode,
+        .create_fn   = &pocsag512_create,
         .fields      = output_fields,
 };
 
@@ -435,6 +514,7 @@ r_device const pocsag1200 = {
         .long_width  = 1e6f / 1200,
         .reset_limit = 64 * 1e6f / 1200,
         .decode_fn   = &pocsag1200_decode,
+        .create_fn   = &pocsag1200_create,
         .fields      = output_fields,
 };
 
@@ -445,5 +525,6 @@ r_device const pocsag2400 = {
         .long_width  = 1e6f / 2400,
         .reset_limit = 64 * 1e6f / 2400,
         .decode_fn   = &pocsag2400_decode,
+        .create_fn   = &pocsag2400_create,
         .fields      = output_fields,
 };
