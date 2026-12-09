@@ -410,6 +410,7 @@
     DECL(pocsag512) \
     DECL(pocsag1200) \
     DECL(pocsag2400) \
+    DECL(saab_car_remote) \
     /* Add new decoders here. */
 
 #define DECL(name) extern r_device const name;
