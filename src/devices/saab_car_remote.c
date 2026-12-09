@@ -1,5 +1,5 @@
 /** @file
-    Saab car remote (2003 Saab 9-3 era key fob), 433.92 MHz.
+    Saab 9-5 / 9-3 car remote, Lucas (TRW) 20TN radio key, 433.92 MHz.
 
     Copyright (C) 2026 Dimme
 
@@ -12,12 +12,22 @@
 #include "decoder.h"
 
 /**
-Saab car remote (2003 Saab 9-3 era key fob), 433.92 MHz.
+Saab 9-5 / 9-3 car remote, Lucas (TRW) 20TN radio key, 433.92 MHz.
 
-Reverse engineered from one key with Lock, Unlock and Boot (trunk) buttons.
-The key transmits about 70 kHz above 433.92 MHz.
+The key with Lock, Unlock and Boot (trunk) buttons used on the Saab 9-5 and
+the first generation 9-3 until about 2003. Made by Lucas Automotive
+Electronics, later TRW, the US 315 MHz version is FCC ID KHH20TN / KHH20TN-1.
+The EU version on 433.92 MHz was tested, it transmits about 70 kHz high.
 
-OOK with Manchester coding at 976 us per half bit (512 baud),
+The FCC technical description (Lucas, 1999) says: a custom ASIC with a
+transponder interface and a crystal clocked security code generator,
+amplitude modulation with a NRZ code of at most 1k baud, a 27 ms preamble
+and a 56 bit message "including security coding, parity and unit status",
+a rolling code system. While a button is held 16 bit repeats follow after
+10 ms gaps. Saab WIS describes the code as a fixed identification code
+unique to each remote and a rolling code that changes with every press.
+
+As received: OOK with Manchester coding at 976 us per half bit (512 baud),
 the data is differential (a bit is 1 if the Manchester bit changes).
 A transmission is about 220 ms:
 
@@ -36,8 +46,9 @@ Data layout of the 54 data bits:
 - R: 30 bit rolling code, changes with every press and is not a linear
   checksum of the other bits, likely encrypted or a MAC
 
-There is no fixed key ID in the clear. The decoder checks the fixed bits
-and that both copies of the button code match.
+There is no fixed key ID in the clear, it is likely mixed into the rolling
+code. No parity bit was found outside of the duplicated button code. The
+decoder checks the fixed bits and that both copies of the button code match.
 */
 
 #define SAAB_MAN_BITS  55
@@ -138,7 +149,7 @@ static char const *const output_fields[] = {
 };
 
 r_device const saab_car_remote = {
-        .name        = "Saab car remote (2003 9-3 key fob)",
+        .name        = "Saab 9-5 / 9-3 car remote (Lucas 20TN)",
         .modulation  = OOK_PULSE_PCM,
         .short_width = 976,
         .long_width  = 976,
