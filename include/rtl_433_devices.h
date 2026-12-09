@@ -407,6 +407,9 @@
     DECL(ido) \
     DECL(bresser_3ch_v0) \
     DECL(tpms_schrader_atfpg4) \
+    DECL(pocsag512) \
+    DECL(pocsag1200) \
+    DECL(pocsag2400) \
     /* Add new decoders here. */
 
 #define DECL(name) extern r_device const name;
